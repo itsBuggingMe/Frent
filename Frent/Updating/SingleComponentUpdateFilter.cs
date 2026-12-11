@@ -254,13 +254,7 @@ internal class SingleComponentUpdateFilter : IComponentUpdateFilter
             }
         }
 
-        foreach (IRunner runner in _normalRunners)
-        {
-            MemoryHelpers.GetValueOrResize(ref _filteredRunnersPerArchetype, _filteredRunnersPerArchetypeNext++) = runner;
-            length++;
-        }
-
-        if (length != 0)
+        if (length != 0 || _normalRunners.Length != 0)
             MemoryHelpers.GetValueOrResize(ref _archetypes, _archetypesNext++)
                 = new ArchetypeRecord(archetype, componentIndex, length);
     }
