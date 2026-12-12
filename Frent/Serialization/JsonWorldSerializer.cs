@@ -130,6 +130,7 @@ public class JsonWorldSerializer
                 while (jsonStreamReader.Read() && reader.TokenType != JsonTokenType.EndArray)
                 {
                     AssertJsonToken(ref reader, JsonTokenType.StartObject);
+                    _implMetadataNames.Clear();
 
                     Entity entity = Entity.Null;
                     _readTags.Clear();
