@@ -150,7 +150,7 @@ public class JsonWorldSerializer
                         }
                         else if (reader.ValueTextEquals(Props.ComponentTypes))
                         {
-                            ReadAssert(ref reader, JsonTokenType.StartArray);
+                            ReadAssert(ref jsonStreamReader, JsonTokenType.StartArray);
 
                             _componentMetadataNames.Clear();
                             while (jsonStreamReader.Read() && reader.TokenType != JsonTokenType.EndArray)
@@ -158,7 +158,7 @@ public class JsonWorldSerializer
                         }
                         else if(reader.ValueTextEquals(Props.ImplementationTypes))
                         {
-                            ReadAssert(ref reader, JsonTokenType.StartArray);
+                            ReadAssert(ref jsonStreamReader, JsonTokenType.StartArray);
 
                             _implMetadataNames.Clear();
                             while (jsonStreamReader.Read() && reader.TokenType != JsonTokenType.EndArray)
@@ -166,7 +166,7 @@ public class JsonWorldSerializer
                         }
                         else if (reader.ValueTextEquals(Props.Tags))
                         {
-                            ReadAssert(ref reader, JsonTokenType.StartArray);
+                            ReadAssert(ref jsonStreamReader, JsonTokenType.StartArray);
 
                             while (jsonStreamReader.Read() && reader.TokenType != JsonTokenType.EndArray)
                             {

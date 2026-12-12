@@ -3,6 +3,7 @@ using Frent.Core;
 using Frent.Systems;
 using Frent.Serialization;
 using Frent.Tests.Helpers;
+using System.Text;
 using System.Text.Json;
 using static NUnit.Framework.Assert;
 using Frent.Components;
@@ -114,6 +115,47 @@ internal class SerializationTests
         var query = deserialized.CreateQuery().Build();
         Entity deserializedEntity = GetFirstEntity(query);
         That(deserializedEntity.Get<int>(), Is.EqualTo(42));
+    }
+
+    [TestCase("$types")]
+    [TestCase("$impl")]
+    [TestCase("Tags")]
+    public void Deserialize_StreamSplitBeforeMetadataArray_RoundTrips(string property)
+    {
+        using World world = new();
+        _ = Component<ChildClass>.ID;
+        world.Create((BaseClass)new ChildClass()).Tag<Tag>();
+        var serializer = JsonWorldSerializer.Default;
+        string json = serializer.Serialize(world);
+        byte[] bytes = Encoding.UTF8.GetBytes(json);
+        byte[] key = Encoding.UTF8.GetBytes($"\"{property}\":");
+        int offset = bytes.AsSpan().IndexOf(key);
+        That(offset, Is.Positive);
+        int split = offset + key.Length;
+        That(bytes[split], Is.EqualTo((byte)'['));
+        using var stream = new SplitStream(bytes, split);
+
+        using World restored = serializer.Deserialize(stream);
+
+        That(stream.FirstRead, Is.EqualTo(split));
+        That(restored.EntityCount, Is.EqualTo(1));
+        Entity entity = GetFirstEntity(restored.Query<BaseClass>());
+        That(entity.Get<BaseClass>(), Is.TypeOf<ChildClass>());
+        That(entity.Tagged<Tag>(), Is.True);
+    }
+
+    private sealed class SplitStream(byte[] bytes, int split) : MemoryStream(bytes)
+    {
+        public int FirstRead { get; private set; }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (Position != 0)
+                return base.Read(buffer, offset, count);
+
+            FirstRead = base.Read(buffer, offset, Math.Min(split, count));
+            return FirstRead;
+        }
     }
 
     [Test]
