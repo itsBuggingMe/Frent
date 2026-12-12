@@ -198,6 +198,12 @@ internal sealed partial class Archetype
             entityLocationToResolve.Index = i;
         }
 
+        if (deltaFromMaxDeferredInPlace > 0)
+        {
+            foreach (var component in deferredCreationArchetype.Components.AsSpan(1))
+                component.BufferManager.ClearCopiedReferences(component.Buffer, deltaFromMaxDeferredInPlace);
+        }
+
         deferredCreationArchetype.DeferredEntityCount = 0;
     }
 
