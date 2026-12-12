@@ -183,7 +183,10 @@ partial class World
     {
         EntityFlags check = entityLocation.Flags | WorldEventFlags;
         if ((check & EntityFlags.Events) != 0)
+        {
             InvokeDeleteEvents(entity, entityLocation);
+            entityLocation = ref EntityTable.UnsafeIndexNoResize(entity.EntityID);
+        }
         DeleteEntityWithoutEvents(entity, ref entityLocation);
     }
 
@@ -205,7 +208,10 @@ partial class World
     internal void DeleteEntityWithoutEvents(Entity entity, ref EntityLocation currentLookup)
     {
         if (currentLookup.HasFlag(EntityFlags.HasHadSparseComponents))
+        {
             CleanupSparseComponents(entity, ref currentLookup);
+            currentLookup = ref EntityTable.UnsafeIndexNoResize(entity.EntityID);
+        }
 
         // entity is guaranteed to be alive here
         // entity is alive; Archetype is not null
@@ -220,6 +226,7 @@ partial class World
         Debug.Assert(replacedEntity.ID < EntityTable._buffer.Length);
         Debug.Assert(entity.EntityID < EntityTable._buffer.Length);
 
+        currentLookup = ref EntityTable.UnsafeIndexNoResize(entity.EntityID);
         ref var replaced = ref EntityTable.UnsafeIndexNoResize(replacedEntity.ID);
         replaced.Index = currentLookup.Index;
         // replaced.Archetype = currentLookup.Archetype;
