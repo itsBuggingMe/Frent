@@ -97,7 +97,14 @@ internal sealed partial class Archetype
         if (deferredCreationArchetype.DeferredEntityCount == 0)
             world.DeferredCreationArchetypes.Push(new(this, deferredCreationArchetype, EntityCount));
 
-        int futureSlot = NextComponentIndex + deferredCreationArchetype.DeferredEntityCount++;
+        int pending = deferredCreationArchetype.DeferredEntityCount++;
+        if (this == world.DefaultArchetype)
+        {
+            inserted = deferredCreationArchetype;
+            return ref CreateDeferredEntityLocationTempBuffers(deferredCreationArchetype, pending, ref entityLocation, out writeStorage);
+        }
+
+        int futureSlot = NextComponentIndex + pending;
 
         int spillStart = deferredCreationArchetype._deferredSpillStart;
         if (spillStart == 0 && futureSlot < _entities.Length)
@@ -158,6 +165,11 @@ internal sealed partial class Archetype
         int totalCount = previousComponentCount + deferredCreationArchetype.DeferredEntityCount;
         int spillStart = deferredCreationArchetype._deferredSpillStart;
         int spillCount = spillStart == 0 ? 0 : totalCount - spillStart;
+        if (this == world.DefaultArchetype)
+        {
+            spillStart = previousComponentCount;
+            spillCount = deferredCreationArchetype.DeferredEntityCount;
+        }
         if (spillCount > 0)
         {
             if (totalCount > _entities.Length)
@@ -175,14 +187,16 @@ internal sealed partial class Archetype
             int srcLen = deferredCreationArchetype._sparseBits.Length;
             int numBitsetsToCopy = Math.Min(spillCount, srcLen);
 
-            // allocate just enough for bitsets
-            Array.Resize(
-                ref _sparseBits,
-                Math.Max(_sparseBits.Length, spillStart + numBitsetsToCopy)
-            );
-
-            deferredCreationArchetype._sparseBits.AsSpan(0, numBitsetsToCopy)
-                .CopyTo(_sparseBits.AsSpan(spillStart));
+            int copiedEnd = spillStart + numBitsetsToCopy;
+            if (numBitsetsToCopy != 0)
+            {
+                if (_sparseBits.Length < copiedEnd)
+                    Array.Resize(ref _sparseBits, copiedEnd);
+                deferredCreationArchetype._sparseBits.AsSpan(0, numBitsetsToCopy)
+                    .CopyTo(_sparseBits.AsSpan(spillStart));
+            }
+            if (copiedEnd < _sparseBits.Length)
+                _sparseBits.AsSpan(copiedEnd, Math.Min(_sparseBits.Length, totalCount) - copiedEnd).Clear();
         }
 
         NextComponentIndex = totalCount;
