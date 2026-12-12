@@ -46,6 +46,95 @@ internal class CommandBufferTests
         That(survivor.IsAlive, Is.True);
     }
 
+    private sealed class RecordedPayload;
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Create_PlaybackSkipsDeletedPlaceholderAndReleasesHandles(bool reuse)
+    {
+        using var world = new World();
+        var buffer = new CommandBuffer(world);
+        var survivor = buffer.Entity().With(17).End();
+        var removed = buffer.Entity().With(new RecordedPayload()).With(31).End();
+        int index = buffer._createEntityComponents[1].Index;
+        removed.Delete();
+        Entity replacement = default;
+        if (reuse)
+        {
+            replacement = world.Create("untouched");
+            That(replacement.EntityID, Is.EqualTo(removed.EntityID));
+            That(replacement.EntityVersion, Is.Not.EqualTo(removed.EntityVersion));
+        }
+
+        List<Entity> created = [];
+        world.EntityCreated += created.Add;
+        That(buffer.Playback(), Is.True);
+        That(removed.IsAlive, Is.False);
+        That(survivor.Get<int>(), Is.EqualTo(17));
+        if (reuse)
+        {
+            That(replacement.Has<RecordedPayload>(), Is.False);
+            That(replacement.Has<int>(), Is.False);
+            That(replacement.Get<string>(), Is.EqualTo("untouched"));
+        }
+        That(created, Is.EqualTo(new[] { survivor }));
+        That(Component<RecordedPayload>.GeneralComponentStorage.Buffer[index], Is.Null);
+        That(buffer.Playback(), Is.False);
+    }
+
+    private sealed class AbortedPayload;
+    private sealed class DiscardedPayload;
+
+    [Test]
+    public void Clear_AfterCreateCallbackThrowsPreservesNewHandles()
+    {
+        using var world = new World();
+        var buffer = new CommandBuffer(world);
+        var pending = buffer.Entity().With(1).End();
+        var active = buffer.Entity().With(new AbortedPayload()).End();
+        var discarded = buffer.Entity().With(new DiscardedPayload()).End();
+        discarded.Delete();
+        world.EntityCreated += e =>
+        {
+            if (e == active)
+                throw new InvalidOperationException();
+        };
+
+        Throws<InvalidOperationException>(() => buffer.Playback());
+        var a = new AbortedPayload();
+        var b = new DiscardedPayload();
+        using var first = ComponentHandle.Create(a);
+        using var second = ComponentHandle.Create(b);
+        buffer.Clear();
+        That(pending.IsAlive, Is.False);
+        That(first.Retrieve<AbortedPayload>(), Is.SameAs(a));
+        That(second.Retrieve<DiscardedPayload>(), Is.SameAs(b));
+    }
+
+    private sealed class CallbackPayload;
+
+    [Test]
+    public void Create_CallbackClearsAndReusesBuffer()
+    {
+        using var world = new World();
+        var buffer = new CommandBuffer(world);
+        var active = buffer.Entity().With(7).End();
+        var payload = new CallbackPayload();
+        Entity next = default;
+        world.EntityCreated += e =>
+        {
+            if (e != active)
+                return;
+            buffer.Clear();
+            next = buffer.Entity().With(payload).End();
+        };
+
+        That(buffer.Playback(), Is.True);
+        That(active.Get<int>(), Is.EqualTo(7));
+        That(next.Get<CallbackPayload>(), Is.SameAs(payload));
+        That(buffer.Playback(), Is.False);
+    }
+
     [Test]
     public void HasBufferItem_ReturnsTrueIfBufferItemExists()
     {

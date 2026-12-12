@@ -347,17 +347,8 @@ public class CommandBuffer
 
         while (_createEntityBuffer.TryPop(out CreateCommand createCommand))
         {
-            Entity concrete = createCommand.Entity;
-            ref EntityLocation lookup = ref _world.EntityTable.UnsafeIndexNoResize(concrete.EntityID);
-            if (lookup.Archetype is null /*the user created the entity, then deleted it before playback*/)
-                continue;
-            if (createCommand.BufferLength > 0)
-            {
-                _world.RemoveEntityPlaceholder(ref lookup);
-
-                using ComponentHandleArray handles = _createEntityComponents.AsSpan().Slice(createCommand.BufferIndex, createCommand.BufferLength);
-                _world.CreateFromHandlesCore(concrete.EntityID, ref _world.EntityTable[concrete.EntityID], handles.Span);
-            }
+            if (createCommand.BufferLength != 0)
+                PlaybackCreate(createCommand);
         }
         _createEntityComponents.Clear();
 
@@ -524,6 +515,25 @@ public class CommandBuffer
         _isInactive = true;
 
         return hasItems;
+    }
+
+    private void PlaybackCreate(CreateCommand command)
+    {
+        var recorded = _createEntityComponents.AsSpan().Slice(command.BufferIndex, command.BufferLength);
+        Span<ComponentHandle> owned = recorded.Length <= MemoryHelpers.MaxComponentCount
+            ? stackalloc ComponentHandle[recorded.Length]
+            : new ComponentHandle[recorded.Length];
+        recorded.CopyTo(owned);
+        recorded.Clear();
+        using ComponentHandleArray handles = owned;
+
+        var entity = command.Entity;
+        ref var lookup = ref _world.EntityTable.UnsafeIndexNoResize(entity.EntityID);
+        if (lookup.Archetype is null || lookup.Version != entity.EntityVersion)
+            return;
+
+        _world.RemoveEntityPlaceholder(ref lookup);
+        _world.CreateFromHandlesCore(entity.EntityID, ref _world.EntityTable[entity.EntityID], handles.Span);
     }
 
     private void AssertEntityFromWorld(Entity e)
