@@ -51,7 +51,7 @@ public class JsonWorldSerializer
     private readonly JsonSerializerOptions _options;
 
     private readonly Queue<string> _componentMetadataNames = [];
-    private readonly Queue<string> _implMetadataNames = [];
+    private readonly Queue<string?> _implMetadataNames = [];
     private FastStack<TagID> _readTags = FastStack<TagID>.Create(4);
     private readonly RefDictionary<LinkID, List<int>> _links = new();
 
@@ -162,7 +162,7 @@ public class JsonWorldSerializer
 
                             _implMetadataNames.Clear();
                             while (jsonStreamReader.Read() && reader.TokenType != JsonTokenType.EndArray)
-                                _implMetadataNames.Enqueue(reader.GetString() ?? "");
+                                _implMetadataNames.Enqueue(reader.GetString());
                         }
                         else if (reader.ValueTextEquals(Props.Tags))
                         {
