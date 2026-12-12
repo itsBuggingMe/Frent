@@ -3,6 +3,8 @@ using Frent.Core;
 using Frent.Systems;
 using Frent.Serialization;
 using Frent.Tests.Helpers;
+using System.Reflection;
+using System.Reflection.Emit;
 using System.Text;
 using System.Text.Json;
 using static NUnit.Framework.Assert;
@@ -262,6 +264,67 @@ internal class SerializationTests
         That(deserializedEntity.Get<BaseClass>() is ChildClass);
     }
 
+    [JsonDerivedType(typeof(FirstVariant))]
+    [JsonDerivedType(typeof(SecondVariant))]
+    private abstract record ConfiguredBase;
+    private sealed record FirstVariant(int Amount) : ConfiguredBase;
+    private sealed record SecondVariant(string Label) : ConfiguredBase;
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ConfiguredDerivedType_RoundTripsWithoutSeparateComponentRegistration(bool second)
+    {
+        using World world = new();
+        ConfiguredBase value = second ? new SecondVariant("saved") : new FirstVariant(37);
+        world.Create(value);
+        var serializer = new JsonWorldSerializer();
+
+        using World restored = serializer.Deserialize(serializer.Serialize(world));
+
+        That(restored.EntityCount, Is.EqualTo(1));
+        That(GetFirstEntity(restored.Query<ConfiguredBase>()).Get<ConfiguredBase>(), Is.EqualTo(value));
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ConfiguredDerivedType_RejectsAmbiguousNames(bool reverse)
+    {
+        const string name = "Frent.Tests.AmbiguousImplementation";
+        Type first = BuildType(name, "Frent.AmbiguousImplementation.First");
+        Type second = BuildType(name, "Frent.AmbiguousImplementation.Second");
+        That(first, Is.Not.SameAs(second));
+        That(first.ToString(), Is.EqualTo(second.ToString()));
+
+        var resolver = new DefaultJsonTypeInfoResolver();
+        resolver.Modifiers.Add(info =>
+        {
+            if (info.Type != typeof(ConfiguredAmbiguousBase))
+                return;
+
+            var options = new JsonPolymorphismOptions();
+            options.DerivedTypes.Add(new JsonDerivedType(reverse ? second : first));
+            options.DerivedTypes.Add(new JsonDerivedType(reverse ? first : second));
+            info.PolymorphismOptions = options;
+        });
+        var serializer = new JsonWorldSerializer(new JsonSerializerOptions { TypeInfoResolver = resolver });
+
+        using World world = new();
+        world.Create((ConfiguredAmbiguousBase)Activator.CreateInstance(second)!);
+        string json = serializer.Serialize(world);
+        using var document = JsonDocument.Parse(json);
+        That(document.RootElement[0].GetProperty("$impl")[0].GetString(), Is.EqualTo(name));
+
+        Throws<InvalidOperationException>(() => { using World restored = serializer.Deserialize(json); });
+
+        static Type BuildType(string name, string assemblyName)
+        {
+            var assembly = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName(assemblyName), AssemblyBuilderAccess.RunAndCollect);
+            return assembly.DefineDynamicModule(assemblyName)
+                .DefineType(name, TypeAttributes.Public | TypeAttributes.Sealed, typeof(ConfiguredAmbiguousBase))
+                .CreateType()!;
+        }
+    }
+
     [Test]
     public void Deserialize_InvokeInitersTrue_InvokesEachIniterOnce()
     {
@@ -402,3 +465,5 @@ internal class SerializationTests
         }
     }
 }
+
+public abstract class ConfiguredAmbiguousBase;

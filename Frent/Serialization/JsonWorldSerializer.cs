@@ -246,7 +246,7 @@ public class JsonWorldSerializer
                                 GenerationServices.SerializableTypesMap.GetValueOrDefault(implTypeName) ??
                                 Component.GetComponentByString(implTypeName)?.Type ??
                                 _options.GetTypeInfo(componentType).PolymorphismOptions?.DerivedTypes
-                                    .FirstOrDefault(s => s.DerivedType.ToString() == componentType.ToString()).DerivedType;
+                                    .SingleOrDefault(s => s.DerivedType.ToString() == implTypeName).DerivedType;
 
                             if (componentImplType is null)
                                 FrentExceptions.Throw_InvalidOperationException($"{implTypeName} not registered.");
