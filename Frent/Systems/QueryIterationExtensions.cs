@@ -1,6 +1,5 @@
 ﻿using Frent.Collections;
 using Frent.Core;
-using Frent.Updating.Runners;
 using Frent.Variadic.Generator;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -95,7 +94,7 @@ public static partial class QueryIterationExtensions
         Bitset includeBits = query.IncludeMask;
         Bitset excludeBits = query.ExcludeMask;
 
-        ref T sparseFirst = ref IRunner.InitSparse<T>(ref first, out Span<int> sparseArgArray);
+        var sparse = Component<T>.IsSparseComponent ? MemoryHelpers.GetSparseSet<T>(ref first) : null;
 
         foreach (var archetype in query.AsSpan())
         {
@@ -120,10 +119,9 @@ public static partial class QueryIterationExtensions
 
                 if (Component<T>.IsSparseComponent)
                 {
-                    if (!((uint)id < (uint)sparseArgArray.Length)) goto NextEntity;
-                    int index = sparseArgArray[id];
-                    if (index < 0) goto NextEntity;
-                    c1 = ref Unsafe.Add(ref sparseFirst, index);
+                    var row = sparse!.TryGet(id, out bool found);
+                    if (!found) goto NextEntity;
+                    c1 = ref row.Value;
                 }
 
                 action.Run(ref c1);
@@ -189,7 +187,7 @@ public static partial class QueryIterationExtensions
 
         World world = query.World;
 
-        ref T sparseFirst = ref IRunner.InitSparse<T>(ref first, out Span<int> sparseArgArray);
+        var sparse = Component<T>.IsSparseComponent ? MemoryHelpers.GetSparseSet<T>(ref first) : null;
 
         foreach (var archetype in query.AsSpan())
         {
@@ -214,10 +212,9 @@ public static partial class QueryIterationExtensions
 
                 if (Component<T>.IsSparseComponent)
                 {
-                    if (!((uint)id < (uint)sparseArgArray.Length)) goto NextEntity;
-                    int index = sparseArgArray[id];
-                    if (index < 0) goto NextEntity;
-                    c1 = ref Unsafe.Add(ref sparseFirst, index);
+                    var row = sparse!.TryGet(id, out bool found);
+                    if (!found) goto NextEntity;
+                    c1 = ref row.Value;
                 }
 
                 action.Run(entity.ToEntity(world), ref c1);
