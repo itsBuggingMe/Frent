@@ -28,7 +28,7 @@ internal static class Memory
 
     public static void NotAllocated()
     {
-        Assert.That(MeasureAllocated(), Is.EqualTo(0));
+        Assert.That(MeasureAllocated(), Is.Zero);
     }
 
     private static long MeasureAllocated()
