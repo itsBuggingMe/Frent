@@ -1,4 +1,5 @@
 ﻿using Frent.Components;
+using Frent.Core;
 using Frent.Tests.Helpers;
 using NUnit.Framework.Constraints;
 using static NUnit.Framework.Assert;
@@ -28,6 +29,79 @@ internal class Lifetime
         }
 
         That(destroyCount, Is.EqualTo(10));
+    }
+
+    internal struct SparseDestroy(Action action) : ISparseComponent, IDestroyable
+    {
+        public void Destroy() => action();
+    }
+
+    [TestCase(false, false)]
+    [TestCase(false, true)]
+    [TestCase(true, false)]
+    [TestCase(true, true)]
+    public void Delete_GrowingEntityTableRetiresHandle(bool buffered, bool sparse)
+    {
+        using World world = new();
+        int calls = 0;
+        void Spawn()
+        {
+            calls++;
+            for (int i = 0; i < 300; i++)
+                world.Create((long)i);
+        }
+
+        Entity removed = sparse
+            ? world.Create(11, new SparseDestroy(Spawn))
+            : world.Create(11, new LifetimeComponent(null, _ => Spawn()));
+        Entity survivor = sparse ? world.Create(22) : world.Create(22, default(LifetimeComponent));
+        if (buffered)
+        {
+            CommandBuffer commands = new(world);
+            commands.DeleteEntity(removed);
+            That(commands.Playback(), Is.True);
+        }
+        else
+            removed.Delete();
+
+        bool aliveAfterDelete = removed.IsAlive;
+        Entity replacement = world.Create(33);
+        That(calls, Is.EqualTo(1));
+        That(aliveAfterDelete, Is.False);
+        That(replacement.EntityID, Is.EqualTo(removed.EntityID));
+        That(removed.IsAlive, Is.False);
+        removed.Delete();
+        That(replacement.Get<int>(), Is.EqualTo(33));
+        That(survivor.Get<int>(), Is.EqualTo(22));
+        That(world.EntityCount, Is.EqualTo(302));
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Delete_GrowingTableThenMovingTargetPreservesRows(bool sparse)
+    {
+        using World world = new();
+        Entity first = world.Create(11);
+        Entity survivor = world.Create(22);
+        void Move()
+        {
+            for (int i = 0; i < 300; i++)
+                world.Create((long)i);
+            first.Delete();
+        }
+
+        Entity removed = sparse ? world.Create(33, new SparseDestroy(Move)) : world.Create(33);
+        if (!sparse)
+            removed.OnDelete += _ => Move();
+
+        removed.Delete();
+        Entity a = world.Create(44);
+        Entity b = world.Create(55);
+        That(survivor.Get<int>(), Is.EqualTo(22));
+        That(first.IsAlive, Is.False);
+        That(removed.IsAlive, Is.False);
+        That(a.Get<int>(), Is.EqualTo(44));
+        That(b.Get<int>(), Is.EqualTo(55));
     }
 
     [Test]
