@@ -3,6 +3,9 @@ using Frent.Core;
 using Frent.Systems;
 using Frent.Serialization;
 using Frent.Tests.Helpers;
+using System.Reflection;
+using System.Reflection.Emit;
+using System.Text;
 using System.Text.Json;
 using static NUnit.Framework.Assert;
 using Frent.Components;
@@ -116,6 +119,47 @@ internal class SerializationTests
         That(deserializedEntity.Get<int>(), Is.EqualTo(42));
     }
 
+    [TestCase("$types")]
+    [TestCase("$impl")]
+    [TestCase("Tags")]
+    public void Deserialize_StreamSplitBeforeMetadataArray_RoundTrips(string property)
+    {
+        using World world = new();
+        _ = Component<ChildClass>.ID;
+        world.Create((BaseClass)new ChildClass()).Tag<Tag>();
+        var serializer = JsonWorldSerializer.Default;
+        string json = serializer.Serialize(world);
+        byte[] bytes = Encoding.UTF8.GetBytes(json);
+        byte[] key = Encoding.UTF8.GetBytes($"\"{property}\":");
+        int offset = bytes.AsSpan().IndexOf(key);
+        That(offset, Is.Positive);
+        int split = offset + key.Length;
+        That(bytes[split], Is.EqualTo((byte)'['));
+        using var stream = new SplitStream(bytes, split);
+
+        using World restored = serializer.Deserialize(stream);
+
+        That(stream.FirstRead, Is.EqualTo(split));
+        That(restored.EntityCount, Is.EqualTo(1));
+        Entity entity = GetFirstEntity(restored.Query<BaseClass>());
+        That(entity.Get<BaseClass>(), Is.TypeOf<ChildClass>());
+        That(entity.Tagged<Tag>(), Is.True);
+    }
+
+    private sealed class SplitStream(byte[] bytes, int split) : MemoryStream(bytes)
+    {
+        public int FirstRead { get; private set; }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (Position != 0)
+                return base.Read(buffer, offset, count);
+
+            FirstRead = base.Read(buffer, offset, Math.Min(split, count));
+            return FirstRead;
+        }
+    }
+
     [Test]
     public void TestMultipleComponents()
     {
@@ -218,6 +262,139 @@ internal class SerializationTests
 
         Entity deserializedEntity = GetFirstEntity(deserialized.Query<BaseClass>());
         That(deserializedEntity.Get<BaseClass>() is ChildClass);
+    }
+
+    [JsonDerivedType(typeof(FirstVariant))]
+    [JsonDerivedType(typeof(SecondVariant))]
+    private abstract record ConfiguredBase;
+    private sealed record FirstVariant(int Amount) : ConfiguredBase;
+    private sealed record SecondVariant(string Label) : ConfiguredBase;
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ConfiguredDerivedType_RoundTripsWithoutSeparateComponentRegistration(bool second)
+    {
+        using World world = new();
+        ConfiguredBase value = second ? new SecondVariant("saved") : new FirstVariant(37);
+        world.Create(value);
+        var serializer = new JsonWorldSerializer();
+
+        using World restored = serializer.Deserialize(serializer.Serialize(world));
+
+        That(restored.EntityCount, Is.EqualTo(1));
+        That(GetFirstEntity(restored.Query<ConfiguredBase>()).Get<ConfiguredBase>(), Is.EqualTo(value));
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ConfiguredDerivedType_RejectsAmbiguousNames(bool reverse)
+    {
+        const string name = "Frent.Tests.AmbiguousImplementation";
+        Type first = BuildType(name, "Frent.AmbiguousImplementation.First");
+        Type second = BuildType(name, "Frent.AmbiguousImplementation.Second");
+        That(first, Is.Not.SameAs(second));
+        That(first.ToString(), Is.EqualTo(second.ToString()));
+
+        var resolver = new DefaultJsonTypeInfoResolver();
+        resolver.Modifiers.Add(info =>
+        {
+            if (info.Type != typeof(ConfiguredAmbiguousBase))
+                return;
+
+            var options = new JsonPolymorphismOptions();
+            options.DerivedTypes.Add(new JsonDerivedType(reverse ? second : first));
+            options.DerivedTypes.Add(new JsonDerivedType(reverse ? first : second));
+            info.PolymorphismOptions = options;
+        });
+        var serializer = new JsonWorldSerializer(new JsonSerializerOptions { TypeInfoResolver = resolver });
+
+        using World world = new();
+        world.Create((ConfiguredAmbiguousBase)Activator.CreateInstance(second)!);
+        string json = serializer.Serialize(world);
+        using var document = JsonDocument.Parse(json);
+        That(document.RootElement[0].GetProperty("$impl")[0].GetString(), Is.EqualTo(name));
+
+        Throws<InvalidOperationException>(() => { using World restored = serializer.Deserialize(json); });
+
+        static Type BuildType(string name, string assemblyName)
+        {
+            var assembly = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName(assemblyName), AssemblyBuilderAccess.RunAndCollect);
+            return assembly.DefineDynamicModule(assemblyName)
+                .DefineType(name, TypeAttributes.Public | TypeAttributes.Sealed, typeof(ConfiguredAmbiguousBase))
+                .CreateType()!;
+        }
+    }
+
+    private abstract record UnconfiguredBase;
+    private sealed record Unregistered : UnconfiguredBase;
+    private record DeclaredValue(int Count);
+    private sealed record RegisteredVariant(int Count) : DeclaredValue(Count);
+
+    [Test]
+    public void Deserialize_AfterRefusedWorld_DiscardsUnusedImplementationNames()
+    {
+        _ = Component<RegisteredVariant>.ID;
+        using World first = new();
+        first.Create<UnconfiguredBase, DeclaredValue>(new Unregistered(), new RegisteredVariant(7));
+        using World second = new();
+        second.Create(new DeclaredValue(22));
+        var serializer = new JsonWorldSerializer();
+        string rejected = serializer.Serialize(first);
+        string plain = serializer.Serialize(second);
+
+        var error = Throws<InvalidOperationException>(() => { using World world = serializer.Deserialize(rejected); });
+        That(error!.Message, Is.EqualTo($"{typeof(Unregistered)} not registered."));
+        using World restored = serializer.Deserialize(plain);
+
+        That(restored.EntityCount, Is.EqualTo(1));
+        That(GetFirstEntity(restored.Query<DeclaredValue>()).Get<DeclaredValue>(), Is.EqualTo(new DeclaredValue(22)));
+    }
+
+    private sealed record NestedRead(int Count);
+
+    private sealed class EmptyWorldConverter : JsonConverter<NestedRead>
+    {
+        internal JsonWorldSerializer Serializer = null!;
+        internal string EmptyWorld = null!;
+        internal int NestedReads;
+
+        public override NestedRead Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            using World nested = Serializer.Deserialize(EmptyWorld);
+            That(nested.EntityCount, Is.Zero);
+            NestedReads++;
+            return new NestedRead(reader.GetInt32());
+        }
+
+        public override void Write(Utf8JsonWriter writer, NestedRead value, JsonSerializerOptions options)
+            => writer.WriteNumberValue(value.Count);
+    }
+
+    [Test]
+    public void Deserialize_ConverterReadsEmptyWorld_RetainsOuterImplementationNames()
+    {
+        _ = Component<RegisteredVariant>.ID;
+        var options = new JsonSerializerOptions(JsonSerializerOptions.Default);
+        var converter = new EmptyWorldConverter();
+        options.Converters.Add(converter);
+        var serializer = new JsonWorldSerializer(options);
+        converter.Serializer = serializer;
+        using World empty = new();
+        converter.EmptyWorld = serializer.Serialize(empty);
+        using World outer = new();
+        outer.Create<NestedRead, DeclaredValue>(new NestedRead(6), new RegisteredVariant(22));
+
+        using var stream = new MemoryStream();
+        serializer.Serialize(stream, outer);
+        stream.Position = 0;
+        using World restored = serializer.Deserialize(stream);
+
+        That(converter.NestedReads, Is.EqualTo(1));
+        That(stream.CanRead, Is.True);
+        That(restored.EntityCount, Is.EqualTo(1));
+        Entity entity = GetFirstEntity(restored.Query<DeclaredValue>());
+        That(entity.Get<NestedRead>(), Is.EqualTo(new NestedRead(6)));
+        That(entity.Get<DeclaredValue>(), Is.EqualTo(new RegisteredVariant(22)));
     }
 
     [Test]
@@ -360,3 +537,5 @@ internal class SerializationTests
         }
     }
 }
+
+public abstract class ConfiguredAmbiguousBase;

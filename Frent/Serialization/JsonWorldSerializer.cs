@@ -51,7 +51,7 @@ public class JsonWorldSerializer
     private readonly JsonSerializerOptions _options;
 
     private readonly Queue<string> _componentMetadataNames = [];
-    private readonly Queue<string> _implMetadataNames = [];
+    private readonly Queue<string?> _implMetadataNames = [];
     private FastStack<TagID> _readTags = FastStack<TagID>.Create(4);
     private readonly RefDictionary<LinkID, List<int>> _links = new();
 
@@ -130,6 +130,7 @@ public class JsonWorldSerializer
                 while (jsonStreamReader.Read() && reader.TokenType != JsonTokenType.EndArray)
                 {
                     AssertJsonToken(ref reader, JsonTokenType.StartObject);
+                    _implMetadataNames.Clear();
 
                     Entity entity = Entity.Null;
                     _readTags.Clear();
@@ -150,7 +151,7 @@ public class JsonWorldSerializer
                         }
                         else if (reader.ValueTextEquals(Props.ComponentTypes))
                         {
-                            ReadAssert(ref reader, JsonTokenType.StartArray);
+                            ReadAssert(ref jsonStreamReader, JsonTokenType.StartArray);
 
                             _componentMetadataNames.Clear();
                             while (jsonStreamReader.Read() && reader.TokenType != JsonTokenType.EndArray)
@@ -158,15 +159,15 @@ public class JsonWorldSerializer
                         }
                         else if(reader.ValueTextEquals(Props.ImplementationTypes))
                         {
-                            ReadAssert(ref reader, JsonTokenType.StartArray);
+                            ReadAssert(ref jsonStreamReader, JsonTokenType.StartArray);
 
                             _implMetadataNames.Clear();
                             while (jsonStreamReader.Read() && reader.TokenType != JsonTokenType.EndArray)
-                                _implMetadataNames.Enqueue(reader.GetString() ?? "");
+                                _implMetadataNames.Enqueue(reader.GetString());
                         }
                         else if (reader.ValueTextEquals(Props.Tags))
                         {
-                            ReadAssert(ref reader, JsonTokenType.StartArray);
+                            ReadAssert(ref jsonStreamReader, JsonTokenType.StartArray);
 
                             while (jsonStreamReader.Read() && reader.TokenType != JsonTokenType.EndArray)
                             {
@@ -246,7 +247,7 @@ public class JsonWorldSerializer
                                 GenerationServices.SerializableTypesMap.GetValueOrDefault(implTypeName) ??
                                 Component.GetComponentByString(implTypeName)?.Type ??
                                 _options.GetTypeInfo(componentType).PolymorphismOptions?.DerivedTypes
-                                    .FirstOrDefault(s => s.DerivedType.ToString() == componentType.ToString()).DerivedType;
+                                    .SingleOrDefault(s => s.DerivedType.ToString() == implTypeName).DerivedType;
 
                             if (componentImplType is null)
                                 FrentExceptions.Throw_InvalidOperationException($"{implTypeName} not registered.");
