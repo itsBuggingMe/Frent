@@ -52,7 +52,7 @@ internal sealed class QueryImpl
             }
             else
                 builderArch.Add(rule);
-            IncludeDisabled |= rule == Rule.IncludeDisabledRule;
+            IncludeDisabled |= rule == Rule.IncludeDisabledRule || rule == Rule.HasTag(Tag<Disable>.ID);
         }
 
         _sparseRules = builderSparse.ToImmutable();
