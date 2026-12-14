@@ -158,6 +158,41 @@ internal class InlineQueryTests
         That(Seen(seen), Is.EquivalentTo(Expected((e1, 105), (e3, 307))));
     }
 
+    [TestCase(false, false)]
+    [TestCase(false, true)]
+    [TestCase(true, false)]
+    [TestCase(true, true)]
+    public void SparseGrowth_PreservesLaterQueryWrites(bool withEntities, bool mixed)
+    {
+        using World world = new();
+        var a = world.Create(new Struct1(1), new SparseValue(5));
+        var b = world.Create(new Struct1(2), new SparseValue(7));
+        var query = world.Query<Struct1, SparseValue>();
+        int calls = 0;
+
+        void Visit(ref SparseValue value)
+        {
+            value.Value++;
+            if (++calls == 1)
+                for (int i = 0; i < 16; i++)
+                    world.Create(new Struct1(i), new SparseValue(0));
+        }
+
+        if (mixed && withEntities)
+            query.Delegate((Entity _, ref Struct1 _, ref SparseValue value) => Visit(ref value));
+        else if (mixed)
+            query.Delegate((ref Struct1 _, ref SparseValue value) => Visit(ref value));
+        else if (withEntities)
+            query.Delegate((Entity _, ref SparseValue value) => Visit(ref value));
+        else
+            query.Delegate<SparseValue>(Visit);
+
+        That(calls, Is.EqualTo(2));
+        That(a.Get<SparseValue>().Value, Is.EqualTo(6));
+        That(b.Get<SparseValue>().Value, Is.EqualTo(8));
+        That(world.EntityCount, Is.EqualTo(18));
+    }
+
     [Test]
     public void InlineWithEntities_SparseExclusion_SkipsEntities()
     {
