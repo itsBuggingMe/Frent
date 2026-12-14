@@ -45,6 +45,7 @@ partial class Archetype(ArchetypeID archetypeID, ComponentStorageRecord[] compon
     /// Deferred entity count is the total number of deferred entities, some of which may be stored directly on the normal archetype.
     /// </remarks>
     private int _nextComponentIndexOrDeferredEntityCount = 0;
+    private int _deferredSpillStart;
 
 #if DEBUG
     private ref int NextComponentIndex
