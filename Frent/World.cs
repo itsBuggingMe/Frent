@@ -578,6 +578,7 @@ public partial class World : IDisposable
             finally
             {
                 DeferredCreationArchetypes.ClearWithoutClearingGCReferences();
+                DeferredCreationEntities.Clear();
                 Interlocked.Decrement(ref _allowStructuralChanges);
             }
 
